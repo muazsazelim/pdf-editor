@@ -59,9 +59,20 @@
   .text.editing { cursor: text; user-select: text; -webkit-user-select: text; touch-action: auto; }
   .text.editing .body { user-select: text; -webkit-user-select: text; }
   .item img, .item > svg { display: block; width: 100%; height: 100%; pointer-events: none; }
-  .handle { position: absolute; right: -17px; bottom: -17px; width: 18px; height: 18px; border-radius: 50%;
-            background: #0f766e; border: 2px solid #fff; cursor: nwse-resize; display: none; touch-action: none; }
+  .handle { position: absolute; right: -17px; top: -17px; width: 18px; height: 18px; border-radius: 50%;
+            background: #0f766e; border: 2px solid #fff; cursor: nesw-resize; display: none; touch-action: none; }
   .item.selected .handle { display: block; }
+  /* move handle: sits under the bottom-right corner, or above when the item is at the bottom of the page */
+  .grip { position: absolute; right: -2px; top: 100%; width: 24px; height: 24px; display: flex;
+          /* lingers briefly so the pointer has time to reach it */
+          visibility: hidden; transition: visibility 0s .5s;
+          align-items: center; justify-content: center; border-radius: 6px; background: #0f766e; color: #fff;
+          cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .grip svg.icon { width: 15px; height: 15px; }
+  .item:hover .grip, .item.selected .grip { visibility: visible; transition-delay: 0s; }
+  .item.at-bottom .grip { top: auto; bottom: 100%; }
+  .item.at-bottom .handle { right: -26px; }
+  .item.at-top .handle { top: -1px; }
   dialog { border: 0; border-radius: 12px; padding: 16px; width: min(560px, 94vw); box-shadow: 0 10px 40px #0005; }
   dialog::backdrop { background: #0006; }
   #pad { width: 100%; aspect-ratio: 5 / 2; border: 1px solid #c6cad3; border-radius: 8px; touch-action: none;
@@ -331,7 +342,7 @@ function addItem(item) {
     body.spellcheck = false;
     body.dir = 'ltr';
     body.textContent = item.text;
-    body.oninput = () => { item.text = body.innerText.replace(/\n$/, ''); item.typed = item.changed = dirty = true; updateHistoryButtons(); };
+    body.oninput = () => { item.text = body.innerText.replace(/\n$/, ''); item.typed = item.changed = dirty = true; draw(item); updateHistoryButtons(); };
     body.onblur = e => stopEditing(item, e.relatedTarget);
     body.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); body.blur(); } };
     el.append(body);
@@ -350,6 +361,14 @@ function addItem(item) {
     handle.onpointerdown = e => startResize(e, item);
     el.append(handle);
   }
+  const grip = document.createElement('div');
+  grip.className = 'grip';
+  grip.title = 'Drag to move';
+  grip.contentEditable = 'false';
+  grip.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>';
+  grip.onpointerdown = e => { e.stopPropagation(); startDrag(e, item, true); };
+  grip.ondblclick = e => e.stopPropagation();
+  el.append(grip);
   el.onpointerdown = e => startDrag(e, item);
   // Editing starts inside the click itself, so the cursor stays put and phone keyboards open.
   el.onclick = e => {
@@ -370,6 +389,10 @@ function draw(item) {
   s.color = item.color;
   if (item.type === 'text') s.fontSize = item.size * scale + 'px';
   else { s.width = item.w * scale + 'px'; s.height = item.h * scale + 'px'; }
+  // Keep the buttons on the page near its edges.
+  const bottom = item.y * scale + item.el.offsetHeight;
+  item.el.classList.toggle('at-bottom', bottom + 26 > pages[item.page].view.height * scale);
+  item.el.classList.toggle('at-top', item.y * scale < 17);
 }
 
 function select(item) {
@@ -438,10 +461,12 @@ const keepInside = item => {
   item.y = Math.max(0, Math.min(item.y, v.height - item.el.offsetHeight / scale));
 };
 
-function startDrag(e, item) {
-  if (item.el.classList.contains('editing')) return;
+// The move handle also works while typing; the rest of a text box is then for the cursor.
+function startDrag(e, item, byGrip = false) {
+  const editing = item.el.classList.contains('editing');
+  if (editing && !byGrip) return;
   e.preventDefault();
-  document.activeElement?.blur();
+  if (!editing) document.activeElement?.blur();
   select(item);
   const { x, y } = item;
   let moved = false;
@@ -454,7 +479,7 @@ function startDrag(e, item) {
     draw(item);
   }, () => {
     // A second click on selected text (without dragging) edits it.
-    item.editOnClick = !moved && tool === 'text' && item.type === 'text';
+    item.editOnClick = !byGrip && !moved && tool === 'text' && item.type === 'text';
     if (moved) commit();
   });
   if (item.type === 'text') item.el.ondblclick = () => edit(item);
@@ -463,11 +488,12 @@ function startDrag(e, item) {
 function startResize(e, item) {
   e.preventDefault();
   e.stopPropagation();
-  const { w, h } = item;
+  const { y, w, h } = item;
   const v = pages[item.page].view;
   track(e, dx => {
-    item.w = Math.max(8, Math.min(w + dx / scale, v.width - item.x, (v.height - item.y) * w / h));
+    item.w = Math.max(8, Math.min(w + dx / scale, v.width - item.x, (y + h) * w / h));
     item.h = item.w * h / w;
+    item.y = y + h - item.h;
     dirty = true;
     draw(item);
   }, commit);
