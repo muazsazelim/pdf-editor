@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My PDF Editor</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: #f3f1ec; color: #22252b;
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, .field { font: inherit; border: 0; background: transparent; color: inherit; border-radius: 8px; }
+  button { cursor: pointer; height: 38px; padding: 0 12px; }
+  button:hover:not(:disabled) { background: #0f766e14; }
+  button:disabled { opacity: .35; cursor: default; }
+  button:focus-visible { outline: 2px solid #0f766e; outline-offset: 1px; }
+  button.active { background: #0f766e; color: #fff; }
+  button.active:hover:not(:disabled) { background: #0b5f59; }
+  button.primary { background: #0f766e; color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #0b5f59; }
+  button.outline { box-shadow: inset 0 0 0 1px #c9c5bb; }
+  svg.icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
+             stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: #fff;
+           border-bottom: 1px solid #e3e0d8; }
+  header h1 { margin: 0; font-size: 16px; }
+  .spacer { flex: 1; }
+  #toolbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px;
+             align-self: center; margin: 10px 10px 0; padding: 5px; background: #fff; border-radius: 12px;
+             box-shadow: 0 2px 10px #0000001a; }
+  body:not(.has-doc) #toolbar, body:not(.has-doc) header .needs-doc, body:not(.has-doc) #openBtn { display: none; }
+  #toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 38px; }
+  .divider { width: 1px; height: 22px; background: #e3e0d8; margin: 0 4px; }
+  .field { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; height: 38px; }
+  .field input[type=number] { width: 52px; height: 30px; border: 1px solid #c9c5bb; border-radius: 6px;
+             padding: 0 6px; font: inherit; }
+  .field input[type=color] { width: 30px; height: 28px; border: 0; padding: 0; background: none; }
+  main { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+  #empty { margin: 8vh auto 0; max-width: 460px; text-align: center; padding: 44px 24px;
+           border: 2px dashed #c9c5bb; border-radius: 16px; background: #fff; }
+  #empty h2 { margin: 0 0 6px; font-size: 22px; }
+  #empty p { color: #686c74; }
+  #empty button { height: 44px; padding: 0 22px; margin-top: 8px; }
+  body.dragging #empty { border-color: #0f766e; background: #eef8f6; }
+  .page { position: relative; margin: 0 auto 16px; background: #fff; box-shadow: 0 1px 6px #0003; }
+  .page canvas { display: block; width: 100%; height: 100%; }
+  .layer { position: absolute; inset: 0; overflow: hidden; }
+  body.placing .layer { cursor: crosshair; }
+  .item { position: absolute; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none;
+          outline: 1px dashed transparent; }
+  .item:hover { outline-color: #0f766e80; }
+  .item.selected { outline: 1.5px solid #0f766e; }
+  .text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; line-height: 1.2; white-space: pre;
+          min-width: 8px; }
+  .text .body { outline: none; min-width: 8px; min-height: 1.2em; }
+  .text.editing { cursor: text; user-select: text; -webkit-user-select: text; touch-action: auto; }
+  .text.editing .body { user-select: text; -webkit-user-select: text; }
+  .item img, .item > svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .handle { position: absolute; right: -17px; bottom: -17px; width: 18px; height: 18px; border-radius: 50%;
+            background: #0f766e; border: 2px solid #fff; cursor: nwse-resize; display: none; touch-action: none; }
+  .item.selected .handle { display: block; }
+  dialog { border: 0; border-radius: 12px; padding: 16px; width: min(560px, 94vw); box-shadow: 0 10px 40px #0005; }
+  dialog::backdrop { background: #0006; }
+  #pad { width: 100%; aspect-ratio: 5 / 2; border: 1px solid #c6cad3; border-radius: 8px; touch-action: none;
+         cursor: crosshair; display: block; }
+  .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  @media (max-width: 640px) {
+    #toolbar { order: 2; align-self: stretch; margin: 0; border-radius: 0; box-shadow: 0 -2px 10px #0000001a;
+               padding-bottom: max(5px, env(safe-area-inset-bottom)); }
+    #toolbar .tool { flex-direction: column; gap: 2px; height: 50px; font-size: 12px; min-width: 70px; }
+    .divider, .label { display: none; }
+    #status { bottom: 130px !important; }
+    header h1 { font-size: 14px; }
+  }
+  #status { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #1c1f26;
+            color: #fff; padding: 8px 14px; border-radius: 8px; max-width: 92vw; }
+</style>
+</head>
+<body>
+<header>
+  <h1>My PDF Editor</h1>
+  <span class="spacer"></span>
+  <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+  <button id="openBtn" class="outline">Open</button>
+  <button id="saveBtn" class="primary needs-doc" disabled>Save PDF</button>
+</header>
+
+<nav id="toolbar" aria-label="Editing tools">
+  <button id="textBtn" class="tool needs-doc" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg><span>Text</span></button>
+  <button id="tickBtn" class="tool needs-doc" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg><span>Tick</span></button>
+  <button id="signBtn" class="tool needs-doc" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17c3-1 5-10 8-10 2 0-2 9 1 9 2 0 3-4 4-4s0 3 2 3h3M3 21h18"/></svg><span>Signature</span></button>
+  <span class="divider"></span>
+  <label class="field" title="Text size"><span class="label">Size</span><input id="size" type="number" min="6" max="96" value="12" aria-label="Text size"></label>
+  <label class="field" title="Colour of text and ticks"><span class="label">Colour</span><input id="color" type="color" value="#000000" aria-label="Colour"></label>
+  <button id="delBtn" disabled title="Delete selected" aria-label="Delete selected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+  <span class="divider"></span>
+  <button id="zoomOut" class="needs-doc" disabled title="Zoom out" aria-label="Zoom out">&minus;</button>
+  <button id="zoomIn" class="needs-doc" disabled title="Zoom in" aria-label="Zoom in">+</button>
+</nav>
+
+<main id="main">
+  <div id="empty">
+    <h2>Fill and sign a PDF</h2>
+    <p>Drop a file here, or choose one. It stays on this device.</p>
+    <button id="chooseBtn" class="primary">Choose PDF</button>
+  </div>
+  <div id="pages"></div>
+</main>
+
+<dialog id="signDialog">
+  <strong>Draw your signature</strong>
+  <p><canvas id="pad" width="1000" height="400"></canvas></p>
+  <div class="row">
+    <button id="padClear" class="outline">Clear</button>
+    <button id="padSaved" class="outline">Use saved</button>
+    <button id="padForget">Forget saved</button>
+    <span class="spacer"></span>
+    <button id="padCancel">Cancel</button>
+    <button id="padUse" class="primary">Use this</button>
+  </div>
+</dialog>
+
+<div id="status" role="status" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@cantoo/pdf-lib@2.11.1/dist/pdf-lib.min.js"></script>
+<script type="module">
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
+const pdfjs = await import(PDFJS + 'legacy/build/pdf.min.mjs');
+pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'legacy/build/pdf.worker.min.mjs';
+const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = window.PDFLib;
+
+const $ = id => document.getElementById(id);
+const SIG_KEY = 'pdfeditor.signature';
+const LINE = 1.2;
+
+let doc = null;          // PDF.js document
+let bytes = null;        // original file, untouched
+let password;            // only for protected files
+let fileName = 'document.pdf';
+let pages = [];          // { page, view, el, layer, canvas, visible, renderedScale, task }
+let items = [];          // positions and sizes are in PDF points, as seen on screen
+let selected = null;
+let tool = null;         // 'text' | 'tick' | 'sign'
+let scale = 1;
+let dirty = false;
+let signature = null;    // { url, ratio }
+
+function status(msg, ms = 3500) {
+  const s = $('status');
+  s.textContent = msg;
+  s.hidden = !msg;
+  clearTimeout(status.t);
+  if (msg && ms) status.t = setTimeout(() => (s.hidden = true), ms);
+}
+
+// ---------- opening and rendering ----------
+
+$('openBtn').onclick = $('chooseBtn').onclick = () => $('file').click();
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('main').ondragover = e => { e.preventDefault(); document.body.classList.add('dragging'); };
+$('main').ondragleave = () => document.body.classList.remove('dragging');
+$('main').ondrop = e => { e.preventDefault(); document.body.classList.remove('dragging'); openFile(e.dataTransfer.files[0]); };
+window.onbeforeunload = e => { if (dirty) e.preventDefault(); };
+
+async function openFile(file) {
+  if (!file) return;
+  if (dirty && !confirm('Discard your unsaved changes?')) return;
+  status('Opening…', 0);
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    let pw;
+    const task = pdfjs.getDocument({
+      data: data.slice(),
+      cMapUrl: PDFJS + 'cmaps/', cMapPacked: true,
+      standardFontDataUrl: PDFJS + 'standard_fonts/',
+      wasmUrl: PDFJS + 'wasm/', iccUrl: PDFJS + 'iccs/',
+    });
+    task.onPassword = (update, reason) => {
+      const entered = prompt(reason === 2 ? 'Wrong password. Try again:' : 'This PDF needs a password:');
+      if (entered === null) task.destroy();
+      else { pw = entered; update(entered); }
+    };
+    const next = await task.promise;
+
+    const loaded = [];
+    for (let n = 1; n <= next.numPages; n++) {
+      const page = await next.getPage(n);
+      loaded.push({ page, view: page.getViewport({ scale: 1 }) });
+    }
+
+    observer.disconnect();
+    doc?.loadingTask.destroy();
+    doc = next; bytes = data; password = pw; fileName = file.name;
+    items = []; selected = null; dirty = false;
+    $('pages').replaceChildren();
+    $('empty').hidden = true;
+    document.body.classList.add('has-doc');
+    pages = loaded.map(p => {
+      const el = document.createElement('div');
+      el.className = 'page';
+      const canvas = document.createElement('canvas');
+      const layer = document.createElement('div');
+      layer.className = 'layer';
+      el.append(canvas, layer);
+      $('pages').append(el);
+      const info = { ...p, el, canvas, layer, visible: false, renderedScale: 0, task: null };
+      // Ignore the click that can follow a drag or resize ending outside its item.
+      let startedOnPage = false;
+      layer.addEventListener('pointerdown', e => (startedOnPage = e.target === layer));
+      layer.addEventListener('click', e => startedOnPage && placeAt(e, info));
+      return info;
+    });
+    const widest = Math.max(...pages.map(p => p.view.width));
+    scale = Math.min(1.6, ($('main').clientWidth - 32) / widest);
+    layout();
+    pages.forEach(p => observer.observe(p.el));
+    document.querySelectorAll('.needs-doc').forEach(b => (b.disabled = false));
+    setTool(null);
+    select(null);
+    status('');
+  } catch (err) {
+    console.error(err);
+    status('Could not open that file. Is it a valid PDF?');
+  }
+}
+
+// Only pages near the screen are drawn, so long documents stay fast.
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const p = pages.find(x => x.el === entry.target);
+    if (!p) continue;
+    p.visible = entry.isIntersecting;
+    if (p.visible) render(p);
+  }
+}, { root: $('main'), rootMargin: '600px' });
+
+function layout() {
+  for (const p of pages) {
+    p.el.style.width = p.view.width * scale + 'px';
+    p.el.style.height = p.view.height * scale + 'px';
+    if (p.visible) render(p);
+  }
+  items.forEach(draw);
+}
+
+async function render(p) {
+  if (p.renderedScale === scale) return;
+  const wanted = scale;
+  p.renderedScale = wanted;
+  p.task?.cancel();
+  const ratio = window.devicePixelRatio || 1;
+  const viewport = p.page.getViewport({ scale: wanted * ratio });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(viewport.width);
+  canvas.height = Math.floor(viewport.height);
+  p.task = p.page.render({ canvas, viewport });
+  try {
+    await p.task.promise;
+    p.canvas.replaceWith(canvas);
+    p.canvas = canvas;
+  } catch (err) {
+    if (err.name !== 'RenderingCancelledException') console.error(err);
+  }
+}
+
+function zoom(factor) {
+  scale = Math.max(0.3, Math.min(4, scale * factor));
+  layout();
+}
+$('zoomIn').onclick = () => zoom(1.25);
+$('zoomOut').onclick = () => zoom(0.8);
+
+// ---------- tools and items ----------
+
+function setTool(t) {
+  tool = t;
+  $('textBtn').classList.toggle('active', t === 'text');
+  $('tickBtn').classList.toggle('active', t === 'tick');
+  $('signBtn').classList.toggle('active', t === 'sign');
+  document.body.classList.toggle('placing', !!t);
+}
+
+$('textBtn').onclick = () => { select(null); setTool(tool === 'text' ? null : 'text'); if (tool) status('Click on the page where the text should start'); };
+$('tickBtn').onclick = () => { select(null); setTool(tool === 'tick' ? null : 'tick'); if (tool) status('Click to place ticks. Press Tick again to stop'); };
+$('signBtn').onclick = () => { select(null); setTool(null); openPad(); };
+
+function placeAt(e, p) {
+  if (e.target !== p.layer) return;
+  if (!tool) { select(null); return; }
+  const box = p.layer.getBoundingClientRect();
+  const x = (e.clientX - box.left) / scale;
+  const y = (e.clientY - box.top) / scale;
+  const base = { page: pages.indexOf(p), color: $('color').value };
+
+  if (tool === 'text') {
+    const size = clampSize($('size').value);
+    const item = addItem({ ...base, type: 'text', x, y: y - size * LINE / 2, size, text: '' });
+    setTool(null);
+    edit(item);
+  } else if (tool === 'tick') {
+    const w = 16;
+    select(addItem({ ...base, type: 'tick', x: x - w / 2, y: y - w / 2, w, h: w }));
+  } else if (tool === 'sign') {
+    const w = Math.min(150, p.view.width * 0.4);
+    const h = w / signature.ratio;
+    select(addItem({ ...base, type: 'sign', x: x - w / 2, y: y - h / 2, w, h, url: signature.url }));
+    setTool(null);
+  }
+}
+
+const clampSize = v => Math.max(6, Math.min(96, Number(v) || 12));
+
+function addItem(item) {
+  const el = document.createElement('div');
+  el.className = 'item ' + item.type;
+  item.el = el;
+  if (item.type === 'text') {
+    const body = document.createElement('div');
+    body.className = 'body';
+    body.spellcheck = false;
+    body.dir = 'ltr';
+    body.textContent = item.text;
+    body.oninput = () => { item.text = body.innerText.replace(/\n$/, ''); dirty = true; };
+    body.onblur = e => stopEditing(item, e.relatedTarget);
+    body.onkeydown = e => { if (e.key === 'Escape') body.blur(); };
+    el.append(body);
+    item.body = body;
+  } else {
+    if (item.type === 'tick') {
+      el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 L9 19 L21 5"/></svg>';
+    } else {
+      const img = new Image();
+      img.src = item.url;
+      img.alt = 'Signature';
+      el.append(img);
+    }
+    const handle = document.createElement('div');
+    handle.className = 'handle';
+    handle.onpointerdown = e => startResize(e, item);
+    el.append(handle);
+  }
+  el.onpointerdown = e => startDrag(e, item);
+  // Editing starts inside the click itself, so the cursor stays put and phone keyboards open.
+  el.onclick = e => {
+    e.stopPropagation();
+    if (item.editOnClick) { item.editOnClick = false; edit(item); }
+  };
+  items.push(item);
+  pages[item.page].layer.append(el);
+  draw(item);
+  dirty = true;
+  return item;
+}
+
+function draw(item) {
+  const s = item.el.style;
+  s.left = item.x * scale + 'px';
+  s.top = item.y * scale + 'px';
+  s.color = item.color;
+  if (item.type === 'text') s.fontSize = item.size * scale + 'px';
+  else { s.width = item.w * scale + 'px'; s.height = item.h * scale + 'px'; }
+}
+
+function select(item) {
+  selected?.el.classList.remove('selected');
+  selected = item;
+  item?.el.classList.add('selected');
+  $('delBtn').disabled = !item;
+  if (item?.type === 'text') $('size').value = item.size;
+  if (item && item.type !== 'sign') $('color').value = item.color;
+}
+
+function edit(item) {
+  select(item);
+  item.el.classList.add('editing');
+  try { item.body.contentEditable = 'plaintext-only'; }
+  catch { item.body.contentEditable = 'true'; }
+  item.body.focus();
+  const range = document.createRange();
+  range.selectNodeContents(item.body);
+  range.collapse(false);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+}
+
+function stopEditing(item, movedTo) {
+  item.el.classList.remove('editing');
+  item.body.contentEditable = 'false';
+  // Keep a still-empty box if the user went to change its size or colour first.
+  if (!item.text.trim() && !movedTo?.closest('.field')) remove(item);
+}
+
+// Paste as plain text only.
+document.addEventListener('paste', e => {
+  if (!e.target.closest?.('.text.editing')) return;
+  e.preventDefault();
+  document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+});
+
+function remove(item) {
+  if (!items.includes(item)) return;
+  items = items.filter(i => i !== item);
+  if (selected === item) select(null);
+  item.el.remove();
+  dirty = true;
+}
+
+function track(e, onMove, onUp) {
+  const move = ev => onMove(ev.clientX - e.clientX, ev.clientY - e.clientY);
+  const up = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    onUp?.();
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+}
+
+const keepInside = item => {
+  const v = pages[item.page].view;
+  item.x = Math.max(0, Math.min(item.x, v.width - item.el.offsetWidth / scale));
+  item.y = Math.max(0, Math.min(item.y, v.height - item.el.offsetHeight / scale));
+};
+
+function startDrag(e, item) {
+  if (item.el.classList.contains('editing')) return;
+  e.preventDefault();
+  const wasSelected = selected === item;
+  document.activeElement?.blur();
+  select(item);
+  const { x, y } = item;
+  let moved = false;
+  track(e, (dx, dy) => {
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = dirty = true;
+    item.x = x + dx / scale;
+    item.y = y + dy / scale;
+    keepInside(item);
+    draw(item);
+  }, () => {
+    // A second click on selected text (without dragging) edits it.
+    item.editOnClick = !moved && wasSelected && item.type === 'text';
+  });
+  if (item.type === 'text') item.el.ondblclick = () => edit(item);
+}
+
+function startResize(e, item) {
+  e.preventDefault();
+  e.stopPropagation();
+  const { w, h } = item;
+  const v = pages[item.page].view;
+  track(e, dx => {
+    item.w = Math.max(8, Math.min(w + dx / scale, v.width - item.x, (v.height - item.y) * w / h));
+    item.h = item.w * h / w;
+    dirty = true;
+    draw(item);
+  });
+}
+
+$('size').oninput = () => {
+  const v = Number($('size').value);
+  if (selected?.type === 'text' && v >= 6 && v <= 96) { selected.size = v; draw(selected); dirty = true; }
+};
+$('color').oninput = () => {
+  if (selected && selected.type !== 'sign') { selected.color = $('color').value; draw(selected); dirty = true; }
+};
+$('delBtn').onclick = () => selected && remove(selected);
+
+addEventListener('keydown', e => {
+  if (!selected || e.target.closest?.('input, dialog, .editing')) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(selected); return; }
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (step) {
+    e.preventDefault();
+    selected.x += step[0]; selected.y += step[1];
+    keepInside(selected); draw(selected); dirty = true;
+  }
+});
+
+// ---------- signature pad ----------
+
+const pad = $('pad');
+const pen = pad.getContext('2d');
+let hasInk = false;
+
+function savedSignature() {
+  try { return JSON.parse(localStorage.getItem(SIG_KEY)); } catch { return null; }
+}
+
+function clearPad() { pen.clearRect(0, 0, pad.width, pad.height); hasInk = false; }
+
+function openPad() {
+  clearPad();
+  $('padSaved').disabled = $('padForget').disabled = !savedSignature();
+  $('signDialog').showModal();
+}
+
+pad.onpointerdown = e => {
+  e.preventDefault();
+  pad.setPointerCapture(e.pointerId);
+  const at = ev => {
+    const r = pad.getBoundingClientRect();
+    return [(ev.clientX - r.left) * pad.width / r.width, (ev.clientY - r.top) * pad.height / r.height];
+  };
+  Object.assign(pen, { lineWidth: 6, lineCap: 'round', lineJoin: 'round', strokeStyle: '#0b1f66', fillStyle: '#0b1f66' });
+  let last = at(e);
+  pen.beginPath();
+  pen.arc(...last, 3, 0, Math.PI * 2);
+  pen.fill();
+  hasInk = true;
+  pad.onpointermove = ev => {
+    const next = at(ev);
+    pen.beginPath();
+    pen.moveTo(...last);
+    pen.lineTo(...next);
+    pen.stroke();
+    last = next;
+  };
+  pad.onpointerup = pad.onpointercancel = () => (pad.onpointermove = null);
+};
+
+// Crop away the empty space around the drawing.
+function trimmed() {
+  const { width, height } = pad;
+  const px = pen.getImageData(0, 0, width, height).data;
+  let x0 = width, y0 = height, x1 = 0, y1 = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (px[(y * width + x) * 4 + 3]) {
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+    }
+  }
+  const out = document.createElement('canvas');
+  out.width = x1 - x0 + 1;
+  out.height = y1 - y0 + 1;
+  out.getContext('2d').drawImage(pad, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return { url: out.toDataURL('image/png'), ratio: out.width / out.height };
+}
+
+function useSignature(sig) {
+  signature = sig;
+  $('signDialog').close();
+  setTool('sign');
+  status('Click on the page to place your signature');
+}
+
+$('padClear').onclick = clearPad;
+$('padCancel').onclick = () => $('signDialog').close();
+$('padSaved').onclick = () => useSignature(savedSignature());
+$('padForget').onclick = () => {
+  try { localStorage.removeItem(SIG_KEY); } catch {}
+  $('padSaved').disabled = $('padForget').disabled = true;
+};
+$('padUse').onclick = () => {
+  if (!hasInk) { status('Draw your signature first'); return; }
+  const sig = trimmed();
+  try { localStorage.setItem(SIG_KEY, JSON.stringify(sig)); } catch {}
+  useSignature(sig);
+};
+
+// ---------- saving ----------
+
+const hexColor = hex => rgb(...[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255));
+
+// Distance from the top of a text box to the first baseline, as the browser lays it out.
+function baselineOffset(item) {
+  const probe = document.createElement('span');
+  probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  item.body.prepend(probe);
+  const offset = (probe.getBoundingClientRect().top - item.el.getBoundingClientRect().top) / scale;
+  probe.remove();
+  return offset;
+}
+
+// For characters the built-in PDF font lacks (Chinese, Tamil, Jawi, emoji…): turn the text into a picture.
+function textToImage(item, lines, base) {
+  const res = 4;
+  const font = `${item.size * res}px Helvetica, Arial, sans-serif`;
+  const canvas = document.createElement('canvas');
+  let ctx = canvas.getContext('2d');
+  ctx.font = font;
+  const width = Math.ceil(Math.max(...lines.map(l => ctx.measureText(l).width))) + 4 * res;
+  const height = Math.ceil((lines.length * LINE + 0.3) * item.size * res);
+  canvas.width = width;
+  canvas.height = height;
+  ctx = canvas.getContext('2d');
+  ctx.font = font;
+  ctx.fillStyle = item.color;
+  lines.forEach((l, i) => ctx.fillText(l, 0, (base + i * item.size * LINE) * res));
+  return { url: canvas.toDataURL('image/png'), w: width / res, h: height / res };
+}
+
+async function buildPdf() {
+  const pdf = await PDFDocument.load(bytes, password === undefined ? { password: '' } : { password });
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const images = new Map();
+  const pdfPages = pdf.getPages();
+
+  for (const item of items) {
+    const { page: viewerPage, view } = pages[item.page];
+    const target = pdfPages[item.page];
+    const unit = viewerPage.userUnit || 1;
+    const angle = view.rotation;
+    const rotate = degrees(angle);
+    // Screen position (origin top-left) to PDF position; handles rotated and cropped pages.
+    const at = (x, y) => { const [px, py] = view.convertToPdfPoint(x, y); return { x: px, y: py }; };
+
+    const image = async (url, x, y, w, h) => {
+      if (!images.has(url)) images.set(url, await pdf.embedPng(url));
+      target.drawImage(images.get(url), { ...at(x, y + h), width: w / unit, height: h / unit, rotate });
+    };
+
+    if (item.type === 'text') {
+      const lines = item.text.replace(/\t/g, '    ').replace(/ /g, ' ').split('\n');
+      const base = baselineOffset(item);
+      const known = new Set(font.getCharacterSet());
+      const supported = lines.every(l => [...l].every(c => known.has(c.codePointAt(0))));
+      if (supported) {
+        lines.forEach((line, i) => {
+          if (!line) return;
+          target.drawText(line, {
+            ...at(item.x, item.y + base + i * item.size * LINE),
+            size: item.size / unit, font, color: hexColor(item.color), rotate,
+          });
+        });
+      } else {
+        const img = textToImage(item, lines, base);
+        await image(img.url, item.x, item.y, img.w, img.h);
+      }
+    } else if (item.type === 'tick') {
+      const k = item.w / 24;
+      const point = (x, y) => at(item.x + x * k, item.y + y * k);
+      for (const [a, b] of [[[3, 13], [9, 19]], [[9, 19], [21, 5]]]) {
+        target.drawLine({
+          start: point(...a), end: point(...b),
+          thickness: 3.2 * k / unit, color: hexColor(item.color), lineCap: LineCapStyle.Round,
+        });
+      }
+    } else {
+      await image(item.url, item.x, item.y, item.w, item.h);
+    }
+  }
+  return pdf.save();
+}
+
+$('saveBtn').onclick = async () => {
+  document.activeElement?.blur();
+  $('saveBtn').disabled = true;
+  status('Saving…', 0);
+  try {
+    const out = await buildPdf();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([out], { type: 'application/pdf' }));
+    link.download = fileName.replace(/\.pdf$/i, '') + '-edited.pdf';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    dirty = false;
+    status('Saved to your downloads');
+  } catch (err) {
+    console.error(err);
+    status('Could not save this PDF: ' + err.message, 8000);
+  } finally {
+    $('saveBtn').disabled = false;
+  }
+};
+</script>
+</body>
+</html>

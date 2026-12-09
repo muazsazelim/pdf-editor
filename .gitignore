@@ -1,0 +1,4 @@
+.DS_Store
+# keep personal PDFs out of the public repo
+*.pdf
+*.PDF
