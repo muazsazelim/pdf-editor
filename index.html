@@ -94,6 +94,9 @@
   <button id="tickBtn" class="tool needs-doc" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg><span>Tick</span></button>
   <button id="signBtn" class="tool needs-doc" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17c3-1 5-10 8-10 2 0-2 9 1 9 2 0 3-4 4-4s0 3 2 3h3M3 21h18"/></svg><span>Signature</span></button>
   <span class="divider"></span>
+  <button id="undoBtn" disabled title="Undo (Cmd/Ctrl+Z)" aria-label="Undo"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6"/></svg></button>
+  <button id="redoBtn" disabled title="Redo (Cmd/Ctrl+Shift+Z)" aria-label="Redo"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H10a6 6 0 0 0-6 6"/></svg></button>
+  <span class="divider"></span>
   <label class="field" title="Text size"><span class="label">Size</span><input id="size" type="number" min="6" max="96" value="12" aria-label="Text size"></label>
   <label class="field" title="Colour of text and ticks"><span class="label">Colour</span><input id="color" type="color" value="#000000" aria-label="Colour"></label>
   <button id="delBtn" disabled title="Delete selected" aria-label="Delete selected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
@@ -195,8 +198,9 @@ async function openFile(file) {
     observer.disconnect();
     doc?.loadingTask.destroy();
     doc = next; bytes = data; password = pw; fileName = file.name;
-    items = []; selected = null; dirty = false;
     $('pages').replaceChildren();
+    items = []; selected = null; dirty = false;
+    resetHistory();
     $('empty').hidden = true;
     document.body.classList.add('has-doc');
     pages = loaded.map(p => {
@@ -305,10 +309,12 @@ function placeAt(e, p) {
   } else if (tool === 'tick') {
     const w = 16;
     select(addItem({ ...base, type: 'tick', x: x - w / 2, y: y - w / 2, w, h: w }));
+    commit();
   } else if (tool === 'sign') {
     const w = Math.min(150, p.view.width * 0.4);
     const h = w / signature.ratio;
     select(addItem({ ...base, type: 'sign', x: x - w / 2, y: y - h / 2, w, h, url: signature.url }));
+    commit();
     setTool(null);
   }
 }
@@ -325,7 +331,7 @@ function addItem(item) {
     body.spellcheck = false;
     body.dir = 'ltr';
     body.textContent = item.text;
-    body.oninput = () => { item.text = body.innerText.replace(/\n$/, ''); item.typed = dirty = true; };
+    body.oninput = () => { item.text = body.innerText.replace(/\n$/, ''); item.typed = item.changed = dirty = true; updateHistoryButtons(); };
     body.onblur = e => stopEditing(item, e.relatedTarget);
     body.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); body.blur(); } };
     el.append(body);
@@ -377,6 +383,8 @@ function select(item) {
 
 function edit(item) {
   select(item);
+  item.before = item.text;
+  item.changed = false;
   item.el.classList.add('editing');
   try { item.body.contentEditable = 'plaintext-only'; }
   catch { item.body.contentEditable = 'true'; }
@@ -393,6 +401,7 @@ function stopEditing(item, movedTo) {
   item.body.contentEditable = 'false';
   // Keep a still-empty box if the user went to change its size or colour first.
   if (!item.text.trim() && !movedTo?.closest('.field')) remove(item);
+  commit();
 }
 
 // Paste as plain text only.
@@ -446,6 +455,7 @@ function startDrag(e, item) {
   }, () => {
     // A second click on selected text (without dragging) edits it.
     item.editOnClick = !moved && tool === 'text' && item.type === 'text';
+    if (moved) commit();
   });
   if (item.type === 'text') item.el.ondblclick = () => edit(item);
 }
@@ -460,7 +470,7 @@ function startResize(e, item) {
     item.h = item.w * h / w;
     dirty = true;
     draw(item);
-  });
+  }, commit);
 }
 
 $('size').oninput = () => {
@@ -470,18 +480,84 @@ $('size').oninput = () => {
 $('color').oninput = () => {
   if (selected && selected.type !== 'sign') { selected.color = $('color').value; draw(selected); dirty = true; }
 };
-$('delBtn').onclick = () => selected && remove(selected);
+$('size').onchange = $('color').onchange = commit;
+$('delBtn').onclick = () => { if (selected) { remove(selected); commit(); } };
+addEventListener('keyup', e => { if (e.key.startsWith('Arrow') && doc) commit(); });
 
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && tool && !e.target.closest?.('dialog')) { setTool(null); status(''); return; }
   if (!selected || e.target.closest?.('input, dialog, .editing')) return;
-  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(selected); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(selected); commit(); return; }
   const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (step) {
     e.preventDefault();
     selected.x += step[0]; selected.y += step[1];
     keepInside(selected); draw(selected); dirty = true;
   }
+});
+
+// ---------- undo and redo ----------
+
+let history = ['[]'];    // one snapshot of all items per finished change
+let step = 0;
+let saved = '[]';        // snapshot that matches the last save
+
+// Empty text boxes are left out: they are not a change.
+const snapshot = () => JSON.stringify(items
+  .filter(i => i.type !== 'text' || i.text.trim())
+  .map(({ el, body, editOnClick, typed, before, changed, ...data }) => data));
+
+function updateHistoryButtons() {
+  const pending = snapshot() !== history[step];
+  $('undoBtn').disabled = !pending && step === 0;
+  $('redoBtn').disabled = pending || step === history.length - 1;
+}
+
+// Call after every finished change.
+function commit() {
+  const now = snapshot();
+  if (now !== history[step]) {
+    history.length = step + 1;
+    history.push(now);
+    step++;
+  }
+  dirty = now !== saved;
+  updateHistoryButtons();
+}
+
+function resetHistory() {
+  history = ['[]']; step = 0; saved = '[]';
+  updateHistoryButtons();
+}
+
+function travel(direction) {
+  if (!doc) return;
+  document.activeElement?.blur();   // finishes any text or field being edited
+  commit();
+  const target = step + direction;
+  if (target < 0 || target >= history.length) return;
+  step = target;
+  select(null);
+  items.forEach(i => i.el.remove());
+  items = [];
+  JSON.parse(history[step]).forEach(data => addItem({ ...data, typed: true }));
+  dirty = history[step] !== saved;
+  updateHistoryButtons();
+}
+
+$('undoBtn').onclick = () => travel(-1);
+$('redoBtn').onclick = () => travel(1);
+
+addEventListener('keydown', e => {
+  const key = e.key.toLowerCase();
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || (key !== 'z' && key !== 'y')) return;
+  if ($('signDialog').open) return;
+  const redo = key === 'y' || e.shiftKey;
+  // While typing, the browser undoes the typing itself until nothing typed is left.
+  const editing = items.find(i => i.el.classList.contains('editing'));
+  if (editing && (redo ? editing.changed : editing.text !== editing.before)) return;
+  e.preventDefault();
+  travel(redo ? 1 : -1);
 });
 
 // ---------- signature pad ----------
@@ -663,6 +739,7 @@ $('saveBtn').onclick = async () => {
     link.download = fileName.replace(/\.pdf$/i, '') + '-edited.pdf';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    saved = snapshot();
     dirty = false;
     status('Saved to your downloads');
   } catch (err) {
